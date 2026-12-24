@@ -712,9 +712,10 @@
     let wires = [];
     let deployedNodes = [];
     let deployedWires = [];
+    let activeTimers = [];
     let hasChanges = false;
     let nodeCounter = 1;
-    let activePort = null; // { nodeId, type: 'out'|'in' }
+    let activePort = null;
     let editingNodeId = null;
     let unreadDebug = 0;
     let currentTab = 'flow';
@@ -733,7 +734,7 @@
     };
 
     const NODE_DEFAULTS = {
-      inject: { name: 'Inject', payload: 'hello', payloadType: 'string', hasIn: false, hasOut: true },
+      inject: { name: 'Inject', payload: 'hello', payloadType: 'string', repeatType: 'none', repeatSec: 2, hasIn: false, hasOut: true },
       debug: { name: 'Debug', hasIn: true, hasOut: false },
       change: { name: 'Change', setValue: 'true', setType: 'boolean', hasIn: true, hasOut: true },
       switch: { name: 'Switch', operator: '==', compareVal: 'true', hasIn: true, hasOut: true },
@@ -749,6 +750,11 @@
       ui_gauge: { name: 'Gauge', label: 'Motor Speed', min: 0, max: 100, hasIn: true, hasOut: false, value: 0 },
       ui_slider: { name: 'Slider', label: 'Speed Setpoint', min: 0, max: 100, hasIn: true, hasOut: true, value: 45 }
     };
+
+    function clearAllTimers() {
+      activeTimers.forEach(id => clearInterval(id));
+      activeTimers = [];
+    }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -836,10 +842,11 @@
         dot.className = 'undeployed-dot';
         el.appendChild(dot);
 
-        if (node.status) {
+        const statusText = node.status || (node.type === 'inject' && node.repeatType === 'interval' ? `every ${node.repeatSec}s` : '');
+        if (statusText) {
           const st = document.createElement('div');
           st.className = 'node-status';
-          st.textContent = node.status;
+          st.textContent = statusText;
           el.appendChild(st);
         }
 
@@ -951,11 +958,24 @@
     }
 
     function deployFlow() {
+      clearAllTimers();
       nodes.forEach(n => n.undeployed = false);
       deployedNodes = JSON.parse(JSON.stringify(nodes));
       deployedWires = JSON.parse(JSON.stringify(wires));
       hasChanges = false;
       document.getElementById('deployBtn').classList.remove('has-changes');
+
+      // Start Inject interval timers
+      deployedNodes.forEach(n => {
+        if (n.type === 'inject' && n.repeatType === 'interval') {
+          const sec = Math.max(0.2, Number(n.repeatSec) || 1);
+          const timerId = setInterval(() => {
+            triggerInject(n.id);
+          }, sec * 1000);
+          activeTimers.push(timerId);
+        }
+      });
+
       renderFlow();
       renderDashboard();
       showToast('Successfully deployed');
@@ -1265,7 +1285,14 @@
             <option value="string" ${node.payloadType === 'string' ? 'selected' : ''}>string</option>
             <option value="number" ${node.payloadType === 'number' ? 'selected' : ''}>number</option>
             <option value="boolean" ${node.payloadType === 'boolean' ? 'selected' : ''}>boolean</option>
-          </select>`;
+          </select>
+          <label>Repeat</label>
+          <select id="ed_repeatType">
+            <option value="none" ${node.repeatType !== 'interval' ? 'selected' : ''}>None (Manual)</option>
+            <option value="interval" ${node.repeatType === 'interval' ? 'selected' : ''}>Interval (seconds)</option>
+          </select>
+          <label>Interval (seconds)</label>
+          <input id="ed_repeatSec" type="number" min="0.2" step="0.5" value="${node.repeatSec ?? 2}" />`;
       } else if (node.type === 'change') {
         f.innerHTML += `
           <label>Set msg.payload to</label><input id="ed_setValue" value="${node.setValue ?? ''}" />
@@ -1320,6 +1347,8 @@
       node.name = document.getElementById('ed_name').value;
       if (document.getElementById('ed_payload')) node.payload = document.getElementById('ed_payload').value;
       if (document.getElementById('ed_payloadType')) node.payloadType = document.getElementById('ed_payloadType').value;
+      if (document.getElementById('ed_repeatType')) node.repeatType = document.getElementById('ed_repeatType').value;
+      if (document.getElementById('ed_repeatSec')) node.repeatSec = Number(document.getElementById('ed_repeatSec').value) || 2;
       if (document.getElementById('ed_setValue')) node.setValue = document.getElementById('ed_setValue').value;
       if (document.getElementById('ed_setType')) node.setType = document.getElementById('ed_setType').value;
       if (document.getElementById('ed_operator')) node.operator = document.getElementById('ed_operator').value;
@@ -1353,6 +1382,7 @@
     }
 
     function clearFlow() {
+      clearAllTimers();
       nodes = [];
       wires = [];
       markChanged();
@@ -1361,6 +1391,7 @@
     }
 
     function loadExampleFlow() {
+      clearAllTimers();
       nodes = [];
       wires = [];
       nodeCounter = 1;
