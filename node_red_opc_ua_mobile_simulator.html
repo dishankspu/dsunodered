@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Node-RED & OPC UA Practice Simulator</title>
+  <style>
+    :root {
+      --bg-header: #1d1f21;
+      --bg-panel: #f5f5f5;
+      --bg-canvas: #ffffff;
+      --border: #d0d0d0;
+      --text-main: #333333;
+      --text-muted: #666666;
+      --nr-red: #8f0000;
+      --nr-red-hover: #ad1625;
+      --nr-blue: #2f75b5;
+      --nr-green: #5cb85c;
+      --nr-orange: #e67e22;
+      --shadow: 0 2px 8px rgba(0,0,0,0.12);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #e9ecef; color: var(--text-main); overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+
+    /* Header */
+    header {
+      height: 52px; background: var(--bg-header); color: #fff;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 10px; flex-shrink: 0; z-index: 100;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.25);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+    .brand-dot {
+      width: 22px; height: 22px; background: var(--nr-red); border-radius: 4px;
+      display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
+    }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      border: none; border-radius: 4px; padding: 6px 12px; font-size: 13px;
+      font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-deploy {
+      background: var(--nr-red); color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.15);
+    }
+    .btn-deploy:hover { background: var(--nr-red-hover); }
+    .btn-deploy.dirty { background: #c01828; animation: pulse 1.6s infinite; }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5); }
+      50% { box-shadow: 0 0 0 6px rgba(220, 38, 38, 0); }
+    }
+    .btn-secondary { background: #34373b; color: #eee; border: 1px solid #4a4e54; }
+    .btn-light { background: #fff; color: #333; border: 1px solid #ccc; }
+    .btn-danger { background: #d9534f; color: #fff; }
+    .btn-success { background: #2e8b57; color: #fff; }
+
+    /* Main Workspace */
+    .workspace { flex: 1; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+    .view { display: none; width: 100%; height: 100%; overflow: hidden; position: relative; }
+    .view.active { display: flex; flex-direction: column; }
+
+    /* Flow Canvas */
+    #canvas-container {
+      flex: 1; position: relative; overflow: hidden; background-color: var(--bg-canvas);
+      background-image: radial-gradient(#d8d8d8 1.2px, transparent 1.2px);
+      background-size: 20px 20px; touch-action: none;
+    }
+    #canvas-world {
+      position: absolute; top: 0; left: 0; width: 3000px; height: 2200px;
+      transform-origin: 0 0;
+    }
+    #wires-svg {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none; overflow: visible;
+    }
+    .wire-path {
+      fill: none; stroke: #888; stroke-width: 3px; pointer-events: stroke; cursor: pointer;
+      transition: stroke 0.15s;
+    }
+    .wire-path:hover, .wire-path:active { stroke: #d9534f; stroke-width: 5px; }
+    .wire-pulse {
+      fill: none; stroke: #2f75b5; stroke-width: 4px; pointer-events: none;
+      opacity: 0; transition: opacity 0.2s;
+    }
+
+    /* Nodes */
+    .nr-node {
+      position: absolute; min-width: 128px; height: 36px; border-radius: 5px;
+      border: 1px solid rgba(0,0,0,0.28); box-shadow: 0 1px 3px rgba(0,0,0,0.16);
+      display: flex; align-items: center; cursor: grab; user-select: none;
+      font-size: 12px; font-weight: 500; color: #222; z-index: 5;
+    }
+    .nr-node:active { cursor: grabbing; z-index: 10; }
+    .nr-node.selected { box-shadow: 0 0 0 2px #ff7f0e, 0 2px 6px rgba(0,0,0,0.2); }
+    .node-icon {
+      width: 28px; height: 100%; background: rgba(0,0,0,0.12);
+      display: flex; align-items: center; justify-content: center; font-size: 13px;
+      border-right: 1px solid rgba(0,0,0,0.12); border-radius: 4px 0 0 4px; flex-shrink: 0;
+    }
+    .node-label {
+      padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      max-width: 135px; flex: 1;
+    }
+    .node-edit-btn {
+      width: 22px; height: 22px; margin-right: 4px; border-radius: 3px;
+      border: none; background: rgba(255,255,255,0.55); color: #222;
+      font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .node-inject-btn {
+      position: absolute; left: -16px; top: 50%; transform: translateY(-50%);
+      width: 18px; height: 26px; background: #a6bbcf; border: 1px solid #667;
+      border-radius: 4px 0 0 4px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      font-size: 10px; color: #111;
+    }
+    .node-inject-btn:active { background: #7da1c4; }
+    .dirty-dot {
+      position: absolute; top: -5px; right: -5px; width: 10px; height: 10px;
+      background: #2f75b5; border: 1.5px solid #fff; border-radius: 50%; display: none;
+    }
+    .nr-node.dirty .dirty-dot { display: block; }
+    .node-status {
+      position: absolute; left: 4px; bottom: -17px; font-size: 10px; color: #555;
+      display: flex; align-items: center; gap: 4px; white-space: nowrap; pointer-events: none;
+    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+    /* Ports */
+    .port {
+      position: absolute; width: 14px; height: 14px; background: #d9d9d9;
+      border: 1.5px solid #777; border-radius: 50%; cursor: pointer; z-index: 12;
+      transition: transform 0.12s, background 0.12s;
+    }
+    .port:hover, .port.wiring-active { transform: scale(1.3); background: #ff9800; border-color: #b45309; }
+    .port-in { left: -7px; top: 50%; transform: translateY(-50%); }
+    .port-out { right: -7px; top: 50%; transform: translateY(-50%); }
+    .port-out-1 { right: -7px; top: 28%; transform: translateY(-50%); }
+    .port-out-2 { right: -7px; top: 72%; transform: translateY(-50%); }
+    .port-label {
+      position: absolute; right: 10px; font-size: 9px; color: #333; font-weight: 700; pointer-events: none;
+    }
+
+    /* Floating Canvas Controls */
+    .canvas-controls {
+      position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 30;
+    }
+    .fab {
+      width: 36px; height: 36px; border-radius: 6px; background: rgba(255,255,255,0.92);
+      border: 1px solid #ccc; box-shadow: var(--shadow); font-size: 16px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; cursor: pointer; color: #333;
+    }
+    .wire-hint {
+      position: absolute; top: 10px; left: 10px; background: #222; color: #fff;
+      font-size: 12px; padding: 6px 10px; border-radius: 4px; z-index: 30;
+      display: none; align-items: center; gap: 8px;
+    }
+    .wire-hint.show { display: flex; }
+
+    /* Palette Drawer */
+    .palette-drawer {
+      background: var(--bg-panel); border-top: 2px solid var(--border);
+      z-index: 40; display: flex; flex-direction: column; transition: height 0.2s ease;
+    }
+    .palette-header {
+      padding: 8px 12px; display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; font-weight: 700; text-transform: uppercase; color: #444;
+      cursor: pointer; background: #eaeaea; border-bottom: 1px solid #d5d5d5;
+    }
+    .palette-body {
+      max-height: 170px; overflow-y: auto; padding: 8px;
+      transition: max-height 0.2s ease, padding 0.2s ease;
+    }
+    .palette-drawer.collapsed .palette-body { max-height: 0; padding: 0 8px; overflow: hidden; }
+    .palette-cat { margin-bottom: 8px; }
+    .palette-cat-title {
+      font-size: 11px; font-weight: 700; color: #555; padding: 4px 6px;
+      background: #e1e1e1; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between;
+    }
+    .palette-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+      gap: 6px; padding-top: 6px;
+    }
+    .palette-cat.closed .palette-grid { display: none; }
+    .palette-item {
+      padding: 7px 6px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.2);
+      font-size: 11px; font-weight: 600; display: flex; align-items: center; gap: 5px;
+      cursor: pointer; color: #222; box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    }
+    .palette-item:active { transform: scale(0.96); }
+
+    /* Content Tabs (Dashboard, OPC UA Server, Debug) */
+    .tab-scroll { flex: 1; overflow-y: auto; padding: 12px; background: #f2f3f5; }
+    .card {
+      background: #fff; border-radius: 8px; border: 1px solid #dcdcdc;
+      padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+    .card-title { font-size: 14px; font-weight: 700; margin: 0 0 10px 0; display: flex; align-items: center; justify-content: space-between; }
+
+    /* Dashboard Grid */
+    .dash-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px;
+    }
+    .dash-card {
+      background: #fff; border: 1px solid #dcdcdc; border-radius: 8px; padding: 12px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,0.06); min-height: 110px;
+    }
+    .dash-label { font-size: 12px; font-weight: 600; color: #555; margin-bottom: 8px; }
+    .led-bulb {
+      width: 38px; height: 38px; border-radius: 50%; background: #9ca3af;
+      border: 3px solid #6b7280; box-shadow: inset 0 2px 6px rgba(255,255,255,0.4);
+      transition: background 0.2s, box-shadow 0.2s;
+    }
+    .led-bulb.on { background: #22c55e; border-color: #15803d; box-shadow: 0 0 14px #22c55e; }
+    .led-bulb.off-red { background: #ef4444; border-color: #b91c1c; box-shadow: 0 0 12px #ef4444; }
+    .switch-toggle {
+      position: relative; width: 56px; height: 30px; background: #cbd5e1;
+      border-radius: 999px; cursor: pointer; transition: background 0.2s;
+    }
+    .switch-toggle.on { background: #22c55e; }
+    .switch-knob {
+      position: absolute; top: 3px; left: 3px; width: 24px; height: 24px;
+      background: #fff; border-radius: 50%; transition: left 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+    }
+    .switch-toggle.on .switch-knob { left: 29px; }
+
+    /* OPC UA Server Table */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+    th { background: #f8fafc; font-weight: 700; color: #475569; }
+    .badge {
+      display: inline-block; padding: 2px 6px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    }
+    .badge-green { background: #dcfce7; color: #166534; }
+    .badge-red { background: #fee2e2; color: #991b1b; }
+    .badge-blue { background: #dbeafe; color: #1e40af; }
+
+    /* Debug Console */
+    .debug-item {
+      background: #fff; border-left: 4px solid #87a980; border-radius: 4px;
+      padding: 8px 10px; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px;
+    }
+    .debug-meta { color: #666; font-size: 10px; margin-bottom: 4px; display: flex; justify-content: space-between; }
+    .debug-payload { color: #111; white-space: pre-wrap; word-break: break-word; }
+
+    /* Bottom Navigation */
+    nav.bottom-nav {
+      height: 54px; background: #1d1f21; border-top: 1px solid #333;
+      display: grid; grid-template-columns: repeat(4, 1fr); flex-shrink: 0; z-index: 100;
+    }
+    .nav-btn {
+      background: transparent; border: none; color: #9ca3af; font-size: 11px; font-weight: 600;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      cursor: pointer; position: relative;
+    }
+    .nav-btn.active { color: #fff; border-top: 3px solid var(--nr-red); }
+    .nav-badge {
+      position: absolute; top: 4px; right: 20%; background: #ef4444; color: #fff;
+      font-size: 9px; font-weight: 700; min-width: 16px; height: 16px; border-radius: 999px;
+      display: none; align-items: center; justify-content: center; padding: 0 4px;
+    }
+    .nav-badge.show { display: flex; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 200;
+      display: none; align-items: flex-end; justify-content: center;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff; width: 100%; max-width: 520px; max-height: 85vh;
+      border-radius: 12px 12px 0 0; display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 -4px 20px rgba(0,0,0,0.25);
+    }
+    @media (min-width: 640px) {
+      .modal-backdrop { align-items: center; }
+      .modal { border-radius: 10px; }
+    }
+    .modal-header {
+      padding: 12px 16px; background: #f3f4f6; border-bottom: 1px solid #ddd;
+      display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 14px;
+    }
+    .modal-body { padding: 14px 16px; overflow-y: auto; flex: 1; }
+    .modal-footer {
+      padding: 10px 16px; background: #f3f4f6; border-top: 1px solid #ddd;
+      display: flex; justify-content: space-between; gap: 8px;
+    }
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; color: #374151; }
+    .form-control {
+      width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 5px;
+      font-size: 13px; font-family: inherit;
+    }
+    textarea.form-control { font-family: ui-monospace, monospace; min-height: 110px; }
+
+    /* Toast & Dropdown */
+    .toast {
+      position: fixed; top: 62px; left: 50%; transform: translateX(-50%);
+      background: #1f2937; color: #fff; padding: 8px 16px; border-radius: 6px;
+      font-size: 13px; font-weight: 600; z-index: 300; display: none;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3); border-left: 4px solid var(--nr-green);
+    }
+    .toast.show { display: block; }
+    .dropdown-menu {
+      position: absolute; top: 50px; right: 90px; background: #fff; color: #222;
+      border: 1px solid #ccc; border-radius: 6px; box-shadow: var(--shadow);
+      z-index: 150; display: none; min-width: 220px; overflow: hidden;
+    }
+    .dropdown-menu.open { display: block; }
+    .dropdown-item {
+      padding: 10px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+      border-bottom: 1px solid #eee;
+    }
+    .dropdown-item:hover { background: #f3f4f6; }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header>
+    <div class="brand">
+      <div class="brand-dot">NR</div>
+      <span>Node-RED OPC UA</span>
+    </div>
+    <div class="header-actions">
+      <button class="btn btn-secondary" id="btn-examples">Examples ▾</button>
+      <button class="btn btn-deploy" id="btn-deploy">Deploy</button>
+    </div>
+  </header>
+
+  <div class="dropdown-menu" id="examples-menu">
+    <div class="dropdown-item" data-example="manual">1. Manual Mode Control & LED</div>
+    <div class="dropdown-item" data-example="sensor">2. Sensor to Gauge & Alarm Switch</div>
+    <div class="dropdown-item" data-example="clear" style="color:#b91c1c;">Clear Flow Canvas</div>
+  </div>
+
+  <div class="toast" id="toast">Successfully deployed flow</div>
+
+  <!-- Workspace -->
+  <div class="workspace">
+
+    <!-- 1. Flow Canvas View -->
+    <div class="view active" id="view-flow">
+      <div id="canvas-container">
+        <div class="wire-hint" id="wire-hint">
+          <span>Tap an input port to connect</span>
+          <button class="btn btn-danger" style="padding:2px 6px;font-size:11px;" id="cancel-wire">Cancel</button>
+        </div>
+        <div class="canvas-controls">
+          <button class="fab" id="zoom-in" title="Zoom In">+</button>
+          <button class="fab" id="zoom-out" title="Zoom Out">−</button>
+          <button class="fab" id="zoom-reset" title="Reset View">⟲</button>
+        </div>
+        <div id="canvas-world">
+          <svg id="wires-svg"></svg>
+          <div id="nodes-layer"></div>
+        </div>
+      </div>
+
+      <!-- Palette Drawer -->
+      <div class="palette-drawer" id="palette-drawer">
+        <div class="palette-header" id="palette-toggle">
+          <span>Node Palette (tap to add)</span>
+          <span id="palette-arrow">▾</span>
+        </div>
+        <div class="palette-body" id="palette-body"></div>
+      </div>
+    </div>
+
+    <!-- 2. Dashboard View -->
+    <div class="view" id="view-dashboard">
+      <div class="tab-scroll">
+        <div class="card">
+          <div class="card-title">
+            <span>Live Practice Dashboard</span>
+            <span class="badge badge-blue" id="dash-count">0 Widgets</span>
+          </div>
+          <div class="dash-grid" id="dashboard-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. OPC UA Server Simulator View -->
+    <div class="view" id="view-opcua">
+      <div class="tab-scroll">
+        <div class="card">
+          <div class="card-title">
+            <span>Virtual OPC UA Server</span>
+            <span class="badge badge-green" id="opcua-status-badge">RUNNING</span>
+          </div>
+          <div class="form-group">
+            <label>Endpoint URL</label>
+            <div style="display:flex; gap:6px;">
+              <input type="text" class="form-control" id="opcua-endpoint-input" value="opc.tcp://192.168.0.10:4840" />
+              <button class="btn btn-light" id="opcua-save-ip">Set</button>
+              <button class="btn btn-danger" id="opcua-toggle-btn">Stop</button>
+            </div>
+          </div>
+          <div style="font-size:11px; color:#555;">
+            Tip: Match this Endpoint URL in your <strong>OPC UA Client</strong> nodes on the Flow Canvas, then click <strong>Deploy</strong>.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Address Space / Tag Table</span>
+            <button class="btn btn-light" style="padding:4px 8px;font-size:11px;" id="btn-add-tag">+ Add Tag</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>NodeId</th><th>Type</th><th>Value (Editable)</th></tr>
+              </thead>
+              <tbody id="opcua-tags-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Live Server Read/Write Log</span>
+            <button class="btn btn-light" style="padding:2px 8px;font-size:11px;" id="btn-clear-opc-log">Clear</button>
+          </div>
+          <div id="opcua-logs" style="max-height:160px; overflow-y:auto; font-family:monospace; font-size:11px; color:#333;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. Debug Console View -->
+    <div class="view" id="view-debug">
+      <div class="tab-scroll">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <strong style="font-size:14px;">Debug Console</strong>
+          <button class="btn btn-light" id="btn-clear-debug">Clear</button>
+        </div>
+        <div id="debug-list"></div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Bottom Nav -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="flow"><span>⚡</span><span>Flow</span></button>
+    <button class="nav-btn" data-tab="dashboard"><span>📊</span><span>Dashboard</span></button>
+    <button class="nav-btn" data-tab="opcua"><span>🖧</span><span>OPC UA</span></button>
+    <button class="nav-btn" data-tab="debug">
+      <span>🐞</span><span>Debug</span>
+      <span class="nav-badge" id="debug-badge">0</span>
+    </button>
+  </nav>
+
+  <!-- Node Config Modal -->
+  <div class="modal-backdrop" id="config-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <span id="modal-title">Edit Node</span>
+        <button class="btn btn-light" style="padding:2px 8px;" id="modal-close">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-danger" id="modal-delete">Delete</button>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-light" id="modal-cancel">Cancel</button>
+          <button class="btn btn-deploy" id="modal-save">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Tag Modal -->
+  <div class="modal-backdrop" id="tag-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <span>Add Custom OPC UA Tag</span>
+        <button class="btn btn-light" style="padding:2px 8px;" id="tag-modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>NodeId</label>
+          <input type="text" class="form-control" id="new-tag-id" placeholder='ns=3;s="MySensor"' />
+        </div>
+        <div class="form-group">
+          <label>Data Type</label>
+          <select class="form-control" id="new-tag-type">
+            <option value="boolean">Boolean</option>
+            <option value="number">Number</option>
+            <option value="string">String</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Initial Value</label>
+          <input type="text" class="form-control" id="new-tag-val" value="false" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <div></div>
+        <button class="btn btn-success" id="tag-modal-save">Add Tag</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // NODE DEFINITIONS & PALETTE METADATA
+    // =========================================================================
+    const PALETTE_CATEGORIES = [
+      {
+        name: "Basic Nodes",
+        items: [
+          { type: "inject", label: "Inject", color: "#a6bbcf", icon: "▸", inputs: 0, outputs: 1 },
+          { type: "debug", label: "Debug", color: "#87a980", icon: "🐞", inputs: 1, outputs: 0 },
+          { type: "change", label: "Change", color: "#e2d96e", icon: "⇄", inputs: 1, outputs: 1 },
+          { type: "switch", label: "Switch", color: "#e2d96e", icon: "⑂", inputs: 1, outputs: 2 },
+          { type: "link_out", label: "Link Out", color: "#dcdcdc", icon: "↗", inputs: 1, outputs: 0 },
+          { type: "link_in", label: "Link In", color: "#dcdcdc", icon: "↙", inputs: 0, outputs: 1 },
+          { type: "function", label: "Function", color: "#fdd0a2", icon: "ƒ", inputs: 1, outputs: 1 },
+          { type: "trigger", label: "Trigger", color: "#e2d96e", icon: "⏱", inputs: 1, outputs: 1 }
+        ]
+      },
+      {
+        name: "OPC UA Nodes",
+        items: [
+          { type: "opcua_server", label: "OPC UA Server", color: "#f3c6a5", icon: "🖧", inputs: 0, outputs: 0 },
+          { type: "opcua_client", label: "OPC UA Client", color: "#d7e3f4", icon: "🔌", inputs: 1, outputs: 1 }
+        ]
+      },
+      {
+        name: "Dashboard Nodes",
+        items: [
+          { type: "ui_switch", label: "ui_switch", color: "#b0e0e6", icon: "⏻", inputs: 1, outputs: 1 },
+          { type: "ui_led", label: "ui_led", color: "#b0e0e6", icon: "●", inputs: 1, outputs: 0 },
+          { type: "ui_text", label: "ui_text", color: "#b0e0e6", icon: "T", inputs: 1, outputs: 0 },
+          { type: "ui_button", label: "ui_button", color: "#b0e0e6", icon: "▢", inputs: 0, outputs: 1 },
+          { type: "ui_gauge", label: "ui_gauge", color: "#b0e0e6", icon: "◔", inputs: 1, outputs: 0 },
+          { type: "ui_slider", label: "ui_slider", color: "#b0e0e6", icon: "━", inputs: 1, outputs: 1 }
+        ]
+      }
+    ];
+
+    const NODE_META = {};
+    PALETTE_CATEGORIES.forEach(c => c.items.forEach(i => NODE_META[i.type] = i));
+
+    // =========================================================================
+    // GLOBAL APP STATE
+    // =========================================================================
+    let state = {
+      draftNodes: [],
+      draftWires: [], // { id, from, fromPort, to }
+      deployedNodes: [],
+      deployedWires: [],
+      dirty: false,
+      activeTab: "flow",
+      unreadDebug: 0,
+      debugMessages: [],
+      dashboardValues: {},
+      view: { x: 20, y: 20, zoom: 1 },
+      wiringFrom: null, // { nodeId, port }
+      editingNodeId: null,
+      opcua: {
+        running: true,
+        endpoint: "opc.tcp://192.168.0.10:4840",
+        tags: [
+          { nodeId: 'ns=3;s="BG1"', type: "boolean", value: false },
+          { nodeId: 'ns=3;s="BG5"', type: "boolean", value: true },
+          { nodeId: 'ns=3;s="ManualMode"', type: "boolean", value: false },
+          { nodeId: 'ns=3;s="MotorSpeed"', type: "number", value: 45 },
+          { nodeId: 'ns=3;s="Temperature"', type: "number", value: 32.5 },
+          { nodeId: 'ns=3;s="StatusText"', type: "string", value: "READY" }
+        ],
+        logs: []
+      }
+    };
+
+    const uid = () => "n_" + Math.random().toString(36).slice(2, 9);
+
+    function showToast(msg, color = "#5cb85c") {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.borderLeftColor = color;
+      t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 2200);
+    }
+
+    function markDirty(val = true) {
+      state.dirty = val;
+      document.getElementById("btn-deploy").classList.toggle("dirty", val);
+    }
+
+    function defaultPropsFor(type) {
+      switch (type) {
+        case "inject": return { name: "Inject", payloadType: "timestamp", payload: "", topic: "" };
+        case "debug": return { name: "Debug", target: "payload" };
+        case "change": return { name: "Change", action: "set", field: "payload", value: "ON" };
+        case "switch": return { name: "Switch", field: "payload", op: ">", value: "50" };
+        case "link_out": return { name: "Link Out", linkId: "channel1" };
+        case "link_in": return { name: "Link In", linkId: "channel1" };
+        case "function": return { name: "Function", code: "msg.payload = msg.payload;\nreturn msg;" };
+        case "trigger": return { name: "Trigger", firstVal: "1", delaySec: 2, secondVal: "0" };
+        case "opcua_server": return { name: "OPC UA Server", endpoint: state.opcua.endpoint };
+        case "opcua_client": return { name: "OPC UA Client", endpoint: state.opcua.endpoint, action: "read", nodeId: 'ns=3;s="BG1"' };
+        case "ui_switch": return { name: "Switch", label: "Manual Mode" };
+        case "ui_led": return { name: "LED", label: "Status LED" };
+        case "ui_text": return { name: "Text", label: "Value" };
+        case "ui_button": return { name: "Button", label: "Trigger", payload: "true" };
+        case "ui_gauge": return { name: "Gauge", label: "Speed", min: 0, max: 100 };
+        case "ui_slider": return { name: "Slider", label: "Setpoint", min: 0, max: 100 };
+        default: return { name: type };
+      }
+    }
+
+    // =========================================================================
+    // PALETTE RENDERING
+    // =========================================================================
+    function renderPalette() {
+      const body = document.getElementById("palette-body");
+      body.innerHTML = "";
+      PALETTE_CATEGORIES.forEach(cat => {
+        const div = document.createElement("div");
+        div.className = "palette-cat";
+        const title = document.createElement("div");
+        title.className = "palette-cat-title";
+        title.innerHTML = `<span>${cat.name}</span><span>▾</span>`;
+        title.onclick = () => div.classList.toggle("closed");
+        const grid = document.createElement("div");
+        grid.className = "palette-grid";
+        cat.items.forEach(item => {
+          const btn = document.createElement("div");
+          btn.className = "palette-item";
+          btn.style.background = item.color;
+          btn.innerHTML = `<span>${item.icon}</span><span>${item.label}</span>`;
+          btn.onclick = () => addNodeToCanvas(item.type);
+          grid.appendChild(btn);
+        });
+        div.appendChild(title);
+        div.appendChild(grid);
+        body.appendChild(div);
+      });
+    }
+
+    document.getElementById("palette-toggle").onclick = () => {
+      const d = document.getElementById("palette-drawer");
+      d.classList.toggle("collapsed");
+      document.getElementById("palette-arrow").textContent = d.classList.contains("collapsed") ? "▴" : "▾";
+    };
+
+    // =========================================================================
+    // CANVAS PAN / ZOOM / NODE DRAG / WIRING
+    // =========================================================================
+    const worldEl = document.getElementById("canvas-world");
+    const containerEl = document.getElementById("canvas-container");
+
+    function applyTransform() {
+      worldEl.style.transform = `translate(${state.view.x}px, ${state.view.y}px) scale(${state.view.zoom})`;
+    }
+
+    document.getElementById("zoom-in").onclick = () => { state.view.zoom = Math.min(1.8, state.view.zoom + 0.15); applyTransform(); };
+    document.getElementById("zoom-out").onclick = () => { state.view.zoom = Math.max(0.45, state.view.zoom - 0.15); applyTransform(); };
+    document.getElementById("zoom-reset").onclick = () => { state.view = { x: 20, y: 20, zoom: 1 }; applyTransform(); };
+
+    let panState = null;
+    containerEl.addEventListener("pointerdown", (e) => {
+      if (e.target === containerEl || e.target === worldEl || e.target.id === "wires-svg") {
+        panState = { x: e.clientX, y: e.clientY, vx: state.view.x, vy: state.view.y };
+        containerEl.setPointerCapture(e.pointerId);
+      }
+    });
+    containerEl.addEventListener("pointermove", (e) => {
+      if (!panState) return;
+      state.view.x = panState.vx + (e.clientX - panState.x);
+      state.view.y = panState.vy + (e.clientY - panState.y);
+      applyTransform();
+    });
+    containerEl.addEventListener("pointerup", () => { panState = null; });
+
+    function addNodeToCanvas(type) {
+      const x = Math.round((40 - state.view.x) / state.view.zoom + Math.random() * 50);
+      const y = Math.round((40 - state.view.y) / state.view.zoom + Math.random() * 50);
+      state.draftNodes.push({ id: uid(), type, x, y, dirty: true, props: defaultPropsFor(type), status: null });
+      markDirty(true);
+      renderCanvas();
+    }
+
+    function cancelWiring() {
+      state.wiringFrom = null;
+      document.getElementById("wire-hint").classList.remove("show");
+      renderCanvas();
+    }
+    document.getElementById("cancel-wire").onclick = cancelWiring;
+
+    function getNodeDisplayLabel(n) {
+      if (n.type === "opcua_client") return `${n.props.action.toUpperCase()}: ${n.props.nodeId.replace(/^ns=\d+;s=/, "")}`;
+      if (n.type === "link_out" || n.type === "link_in") return `${n.props.name} [${n.props.linkId}]`;
+      return n.props.label || n.props.name || NODE_META[n.type].label;
+    }
+
+    function renderCanvas() {
+      const layer = document.getElementById("nodes-layer");
+      const svg = document.getElementById("wires-svg");
+      layer.innerHTML = "";
+      svg.innerHTML = "";
+
+      state.draftNodes.forEach(node => {
+        const meta = NODE_META[node.type];
+        const el = document.createElement("div");
+        el.className = "nr-node" + (node.dirty ? " dirty" : "");
+        el.id = "node-" + node.id;
+        el.style.left = node.x + "px";
+        el.style.top = node.y + "px";
+        el.style.background = meta.color;
+
+        if (node.type === "inject") {
+          const inj = document.createElement("button");
+          inj.className = "node-inject-btn";
+          inj.title = "Trigger Inject";
+          inj.textContent = "▶";
+          inj.onclick = (e) => { e.stopPropagation(); triggerInject(node.id); };
+          el.appendChild(inj);
+        }
+
+        const icon = document.createElement("div");
+        icon.className = "node-icon";
+        icon.textContent = meta.icon;
+        el.appendChild(icon);
+
+        const label = document.createElement("div");
+        label.className = "node-label";
+        label.textContent = getNodeDisplayLabel(node);
+        el.appendChild(label);
+
+        const editBtn = document.createElement("button");
+        editBtn.className = "node-edit-btn";
+        editBtn.textContent = "✎";
+        editBtn.onclick = (e) => { e.stopPropagation(); openNodeModal(node.id); };
+        el.appendChild(editBtn);
+
+        const dot = document.createElement("div");
+        dot.className = "dirty-dot";
+        el.appendChild(dot);
+
+        // Status indicator
+        let status = node.status;
+        if (node.type === "opcua_server") {
+          status = state.opcua.running
+            ? { color: "#22c55e", text: state.opcua.endpoint }
+            : { color: "#ef4444", text: "stopped" };
+        }
+        if (status) {
+          const st = document.createElement("div");
+          st.className = "node-status";
+          st.innerHTML = `<span class="status-dot" style="background:${status.color}"></span><span>${status.text}</span>`;
+          el.appendChild(st);
+        }
+
+        // Input port
+        if (meta.inputs > 0) {
+          const pIn = document.createElement("div");
+          pIn.className = "port port-in";
+          pIn.onclick = (e) => {
+            e.stopPropagation();
+            if (state.wiringFrom && state.wiringFrom.nodeId !== node.id) {
+              const exists = state.draftWires.some(w => w.from === state.wiringFrom.nodeId && w.fromPort === state.wiringFrom.port && w.to === node.id);
+              if (!exists) {
+                state.draftWires.push({ id: uid(), from: state.wiringFrom.nodeId, fromPort: state.wiringFrom.port, to: node.id });
+                markDirty(true);
+              }
+              cancelWiring();
+            }
+          };
+          el.appendChild(pIn);
+        }
+
+        // Output ports
+        if (meta.outputs === 1) {
+          const pOut = document.createElement("div");
+          pOut.className = "port port-out" + (state.wiringFrom && state.wiringFrom.nodeId === node.id ? " wiring-active" : "");
+          pOut.onclick = (e) => {
+            e.stopPropagation();
+            state.wiringFrom = { nodeId: node.id, port: 0 };
+            document.getElementById("wire-hint").classList.add("show");
+            renderCanvas();
+          };
+          el.appendChild(pOut);
+        } else if (meta.outputs === 2) {
+          [0, 1].forEach(idx => {
+            const pOut = document.createElement("div");
+            pOut.className = `port port-out-${idx + 1}` + (state.wiringFrom && state.wiringFrom.nodeId === node.id && state.wiringFrom.port === idx ? " wiring-active" : "");
+            pOut.innerHTML = `<span class="port-label">${idx + 1}</span>`;
+            pOut.onclick = (e) => {
+              e.stopPropagation();
+              state.wiringFrom = { nodeId: node.id, port: idx };
+              document.getElementById("wire-hint").classList.add("show");
+              renderCanvas();
+            };
+            el.appendChild(pOut);
+          });
+        }
+
+        // Dragging
+        let drag = null;
+        el.addEventListener("pointerdown", (e) => {
+          if (e.target.closest(".port") || e.target.closest(".node-edit-btn") || e.target.closest(".node-inject-btn")) return;
+          e.stopPropagation();
+          drag = { sx: e.clientX, sy: e.clientY, nx: node.x, ny: node.y, moved: false };
+          el.setPointerCapture(e.pointerId);
+        });
+        el.addEventListener("pointermove", (e) => {
+          if (!drag) return;
+          const dx = (e.clientX - drag.sx) / state.view.zoom;
+          const dy = (e.clientY - drag.sy) / state.view.zoom;
+          if (Math.abs(dx) > 2 || Math.abs(dy) > 2) drag.moved = true;
+          node.x = Math.max(0, Math.round(drag.nx + dx));
+          node.y = Math.max(0, Math.round(drag.ny + dy));
+          el.style.left = node.x + "px";
+          el.style.top = node.y + "px";
+          drawWires();
+        });
+        el.addEventListener("pointerup", () => {
+          if (drag && drag.moved) { node.dirty = true; markDirty(true); el.classList.add("dirty"); }
+          drag = null;
+        });
+
+        layer.appendChild(el);
+      });
+
+      drawWires();
+    }
+
+    function drawWires() {
+      const svg = document.getElementById("wires-svg");
+      svg.innerHTML = "";
+      state.draftWires.forEach(w => {
+        const fromEl = document.getElementById("node-" + w.from);
+        const toEl = document.getElementById("node-" + w.to);
+        const fromNode = state.draftNodes.find(n => n.id === w.from);
+        const toNode = state.draftNodes.find(n => n.id === w.to);
+        if (!fromEl || !toEl || !fromNode || !toNode) return;
+
+        const outCount = NODE_META[fromNode.type].outputs;
+        const x1 = fromNode.x + fromEl.offsetWidth;
+        const y1 = fromNode.y + (outCount === 2 ? (w.fromPort === 0 ? 10 : 26) : 18);
+        const x2 = toNode.x;
+        const y2 = toNode.y + 18;
+        const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", d);
+        path.setAttribute("class", "wire-path");
+        path.addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.draftWires = state.draftWires.filter(x => x.id !== w.id);
+          markDirty(true);
+          drawWires();
+          showToast("Wire removed", "#e67e22");
+        });
+        svg.appendChild(path);
+      });
+    }
+
+    // =========================================================================
+    // NODE CONFIG MODAL
+    // =========================================================================
+    function openNodeModal(nodeId) {
+      const node = state.draftNodes.find(n => n.id === nodeId);
+      if (!node) return;
+      state.editingNodeId = nodeId;
+      document.getElementById("modal-title").textContent = `Edit ${NODE_META[node.type].label}`;
+      const body = document.getElementById("modal-body");
+      const p = node.props;
+      let html = `<div class="form-group"><label>Name</label><input id="cfg-name" class="form-control" value="${p.name || ""}" /></div>`;
+
+      if (node.type === "inject") {
+        html += `
+          <div class="form-group"><label>Payload Type</label>
+            <select id="cfg-payloadType" class="form-control">
+              <option value="timestamp" ${p.payloadType==="timestamp"?"selected":""}>Timestamp</option>
+              <option value="number" ${p.payloadType==="number"?"selected":""}>Number</option>
+              <option value="string" ${p.payloadType==="string"?"selected":""}>String</option>
+              <option value="boolean" ${p.payloadType==="boolean"?"selected":""}>Boolean</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Payload Value</label><input id="cfg-payload" class="form-control" value="${p.payload ?? ""}" /></div>
+          <div class="form-group"><label>Topic</label><input id="cfg-topic" class="form-control" value="${p.topic || ""}" /></div>`;
+      } else if (node.type === "debug") {
+        html += `<div class="form-group"><label>Output</label>
+          <select id="cfg-target" class="form-control">
+            <option value="payload" ${p.target==="payload"?"selected":""}>msg.payload</option>
+            <option value="msg" ${p.target==="msg"?"selected":""}>complete msg object</option>
+          </select></div>`;
+      } else if (node.type === "change") {
+        html += `
+          <div class="form-group"><label>Action</label>
+            <select id="cfg-action" class="form-control">
+              <option value="set" ${p.action==="set"?"selected":""}>Set</option>
+              <option value="delete" ${p.action==="delete"?"selected":""}>Delete</option>
+            </select></div>
+          <div class="form-group"><label>Property (payload / topic)</label><input id="cfg-field" class="form-control" value="${p.field || "payload"}" /></div>
+          <div class="form-group"><label>Value</label><input id="cfg-value" class="form-control" value="${p.value ?? ""}" /></div>`;
+      } else if (node.type === "switch") {
+        html += `
+          <div class="form-group"><label>Property</label><input id="cfg-field" class="form-control" value="${p.field || "payload"}" /></div>
+          <div class="form-group"><label>Rule for Output 1 (else Output 2)</label>
+            <select id="cfg-op" class="form-control">
+              <option value="==" ${p.op==="=="?"selected":""}>==</option>
+              <option value="!=" ${p.op==="!="?"selected":""}>!=</option>
+              <option value=">" ${p.op===">"?"selected":""}>&gt;</option>
+              <option value="<" ${p.op==="<"?"selected":""}>&lt;</option>
+              <option value="contains" ${p.op==="contains"?"selected":""}>contains</option>
+            </select></div>
+          <div class="form-group"><label>Compare Value</label><input id="cfg-value" class="form-control" value="${p.value ?? ""}" /></div>`;
+      } else if (node.type === "link_out" || node.type === "link_in") {
+        html += `<div class="form-group"><label>Target Link ID / Channel</label><input id="cfg-linkId" class="form-control" value="${p.linkId || "channel1"}" /></div>`;
+      } else if (node.type === "function") {
+        html += `<div class="form-group"><label>JavaScript Code (use msg.payload, return msg;)</label>
+          <textarea id="cfg-code" class="form-control">${p.code || "return msg;"}</textarea></div>`;
+      } else if (node.type === "trigger") {
+        html += `
+          <div class="form-group"><label>Send First Value</label><input id="cfg-firstVal" class="form-control" value="${p.firstVal}" /></div>
+          <div class="form-group"><label>Wait (seconds)</label><input id="cfg-delaySec" type="number" class="form-control" value="${p.delaySec}" /></div>
+          <div class="form-group"><label>Then Send</label><input id="cfg-secondVal" class="form-control" value="${p.secondVal}" /></div>`;
+      } else if (node.type === "opcua_client") {
+        const tagOpts = state.opcua.tags.map(t => `<option value='${t.nodeId}' ${p.nodeId===t.nodeId?"selected":""}>${t.nodeId} (${t.type})</option>`).join("");
+        html += `
+          <div class="form-group"><label>Endpoint URL</label><input id="cfg-endpoint" class="form-control" value="${p.endpoint || state.opcua.endpoint}" /></div>
+          <div class="form-group"><label>Action</label>
+            <select id="cfg-action" class="form-control">
+              <option value="read" ${p.action==="read"?"selected":""}>Read</option>
+              <option value="write" ${p.action==="write"?"selected":""}>Write</option>
+              <option value="subscribe" ${p.action==="subscribe"?"selected":""}>Subscribe</option>
+            </select></div>
+          <div class="form-group"><label>NodeId</label><select id="cfg-nodeId" class="form-control">${tagOpts}</select></div>`;
+      } else if (node.type.startsWith("ui_")) {
+        html += `<div class="form-group"><label>Dashboard Label</label><input id="cfg-label" class="form-control" value="${p.label || ""}" /></div>`;
+        if (node.type === "ui_button") {
+          html += `<div class="form-group"><label>Payload on Click</label><input id="cfg-payload" class="form-control" value="${p.payload || "true"}" /></div>`;
+        }
+        if (node.type === "ui_gauge" || node.type === "ui_slider") {
+          html += `<div class="form-group"><label>Min</label><input id="cfg-min" type="number" class="form-control" value="${p.min ?? 0}" /></div>
+                   <div class="form-group"><label>Max</label><input id="cfg-max" type="number" class="form-control" value="${p.max ?? 100}" /></div>`;
+        }
+      }
+
+      body.innerHTML = html;
+      document.getElementById("config-modal").classList.add("open");
+    }
+
+    function closeConfigModal() { document.getElementById("config-modal").classList.remove("open"); }
+    document.getElementById("modal-close").onclick = closeConfigModal;
+    document.getElementById("modal-cancel").onclick = closeConfigModal;
+
+    document.getElementById("modal-save").onclick = () => {
+      const node = state.draftNodes.find(n => n.id === state.editingNodeId);
+      if (!node) return;
+      const g = id => document.getElementById(id);
+      if (g("cfg-name")) node.props.name = g("cfg-name").value;
+      ["payloadType","payload","topic","target","action","field","value","op","linkId","code","firstVal","delaySec","secondVal","endpoint","nodeId","label","min","max"].forEach(k => {
+        if (g("cfg-" + k)) node.props[k] = g("cfg-" + k).value;
+      });
+      node.dirty = true;
+      markDirty(true);
+      closeConfigModal();
+      renderCanvas();
+    };
+
+    document.getElementById("modal-delete").onclick = () => {
+      const id = state.editingNodeId;
+      state.draftNodes = state.draftNodes.filter(n => n.id !== id);
+      state.draftWires = state.draftWires.filter(w => w.from !== id && w.to !== id);
+      markDirty(true);
+      closeConfigModal();
+      renderCanvas();
+    };
+
+    // =========================================================================
+    // DEPLOY & RUNTIME EXECUTION ENGINE
+    // =========================================================================
+    function deployFlow() {
+      state.draftNodes.forEach(n => {
+        n.dirty = false;
+        if (n.type === "opcua_client") {
+          const ok = state.opcua.running && n.props.endpoint === state.opcua.endpoint;
+          n.status = ok
+            ? { color: "#22c55e", text: "connected" }
+            : { color: "#ef4444", text: "disconnected" };
+        }
+      });
+      state.deployedNodes = JSON.parse(JSON.stringify(state.draftNodes));
+      state.deployedWires = JSON.parse(JSON.stringify(state.draftWires));
+      markDirty(false);
+      renderCanvas();
+      renderDashboard();
+      showToast("Successfully deployed flow");
+    }
+    document.getElementById("btn-deploy").onclick = deployFlow;
+
+    function triggerInject(nodeId) {
+      const node = state.deployedNodes.find(n => n.id === nodeId);
+      if (!node) {
+        showToast("Please click Deploy first!", "#e67e22");
+        return;
+      }
+      let val = node.props.payload;
+      if (node.props.payloadType === "timestamp") val = Date.now();
+      else if (node.props.payloadType === "number") val = Number(val);
+      else if (node.props.payloadType === "boolean") val = String(val).toLowerCase() === "true";
+      sendFromNode(node.id, 0, { payload: val, topic: node.props.topic || "" });
+    }
+
+    function sendFromNode(nodeId, port, msg) {
+      const wires = state.deployedWires.filter(w => w.from === nodeId && w.fromPort === port);
+      wires.forEach(w => {
+        const target = state.deployedNodes.find(n => n.id === w.to);
+        if (target) handleNodeInput(target, JSON.parse(JSON.stringify(msg)));
+      });
+    }
+
+    function handleNodeInput(node, msg) {
+      const p = node.props;
+      if (node.type === "debug") {
+        addDebugLog(p.name || "Debug", msg.topic || "", p.target === "msg" ? msg : msg.payload);
+      } else if (node.type === "change") {
+        if (p.action === "set") msg[p.field] = parseAuto(p.value);
+        else delete msg[p.field];
+        sendFromNode(node.id, 0, msg);
+      } else if (node.type === "switch") {
+        const lhs = msg[p.field];
+        const rhs = parseAuto(p.value);
+        let match = false;
+        if (p.op === "==") match = lhs == rhs;
+        else if (p.op === "!=") match = lhs != rhs;
+        else if (p.op === ">") match = Number(lhs) > Number(rhs);
+        else if (p.op === "<") match = Number(lhs) < Number(rhs);
+        else if (p.op === "contains") match = String(lhs).includes(String(rhs));
+        sendFromNode(node.id, match ? 0 : 1, msg);
+      } else if (node.type === "link_out") {
+        state.deployedNodes.filter(n => n.type === "link_in" && n.props.linkId === p.linkId)
+          .forEach(dest => sendFromNode(dest.id, 0, msg));
+      } else if (node.type === "function") {
+        try {
+          const fn = new Function("msg", p.code || "return msg;");
+          const out = fn(msg);
+          if (out) sendFromNode(node.id, 0, out);
+        } catch (err) {
+          addDebugLog(p.name + " (Error)", "error", err.message);
+        }
+      } else if (node.type === "trigger") {
+        sendFromNode(node.id, 0, { ...msg, payload: parseAuto(p.firstVal) });
+        setTimeout(() => {
+          sendFromNode(node.id, 0, { ...msg, payload: parseAuto(p.secondVal) });
+        }, (Number(p.delaySec) || 1) * 1000);
+      } else if (node.type === "opcua_client") {
+        if (!state.opcua.running || p.endpoint !== state.opcua.endpoint) {
+          addOpcLog("ERROR", `Cannot connect to ${p.endpoint}`);
+          return;
+        }
+        const tag = state.opcua.tags.find(t => t.nodeId === p.nodeId);
+        if (!tag) return;
+        if (p.action === "write") {
+          setOpcTagValue(tag.nodeId, msg.payload, "FLOW WRITE");
+          sendFromNode(node.id, 0, msg);
+        } else {
+          addOpcLog("READ", `${tag.nodeId} = ${tag.value}`);
+          sendFromNode(node.id, 0, { topic: tag.nodeId, payload: tag.value });
+        }
+      } else if (node.type === "ui_led" || node.type === "ui_text" || node.type === "ui_gauge" || node.type === "ui_switch" || node.type === "ui_slider") {
+        state.dashboardValues[node.id] = msg.payload;
+        renderDashboard();
+      }
+    }
+
+    function parseAuto(v) {
+      if (v === "true") return true;
+      if (v === "false") return false;
+      if (v !== "" && !isNaN(Number(v))) return Number(v);
+      return v;
+    }
+
+    // =========================================================================
+    // OPC UA SERVER SIMULATOR
+    // =========================================================================
+    function addOpcLog(action, text) {
+      const time = new Date().toLocaleTimeString();
+      state.opcua.logs.unshift(`[${time}] ${action}: ${text}`);
+      if (state.opcua.logs.length > 40) state.opcua.logs.pop();
+      document.getElementById("opcua-logs").innerHTML = state.opcua.logs.map(l => `<div style="padding:2px 0;border-bottom:1px solid #eee;">${l}</div>`).join("");
+    }
+
+    function setOpcTagValue(nodeId, newVal, source = "SERVER") {
+      const tag = state.opcua.tags.find(t => t.nodeId === nodeId);
+      if (!tag) return;
+      if (tag.type === "boolean") tag.value = (newVal === true || newVal === "true" || newVal === 1);
+      else if (tag.type === "number") tag.value = Number(newVal);
+      else tag.value = String(newVal);
+
+      addOpcLog(source, `${tag.nodeId} -> ${tag.value}`);
+      renderOpcUaTags();
+
+      // Notify subscribed deployed OPC UA Client nodes
+      if (state.opcua.running) {
+        state.deployedNodes
+          .filter(n => n.type === "opcua_client" && n.props.action === "subscribe" && n.props.nodeId === tag.nodeId && n.props.endpoint === state.opcua.endpoint)
+          .forEach(n => sendFromNode(n.id, 0, { topic: tag.nodeId, payload: tag.value }));
+      }
+    }
+
+    function renderOpcUaTags() {
+      const tbody = document.getElementById("opcua-tags-tbody");
+      tbody.innerHTML = "";
+      state.opcua.tags.forEach(tag => {
+        const tr = document.createElement("tr");
+        let controlHtml = "";
+        if (tag.type === "boolean") {
+          controlHtml = `<button class="btn ${tag.value ? "btn-success" : "btn-light"}" style="padding:3px 10px;font-size:11px;" data-toggle="${tag.nodeId}">${tag.value ? "TRUE" : "FALSE"}</button>`;
+        } else {
+          controlHtml = `<input class="form-control" style="padding:4px 6px;font-size:12px;" type="${tag.type === "number" ? "number" : "text"}" value="${tag.value}" data-edit="${tag.nodeId}" />`;
+        }
+        tr.innerHTML = `<td style="font-family:monospace;font-size:11px;">${tag.nodeId}</td><td>${tag.type}</td><td>${controlHtml}</td>`;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll("[data-toggle]").forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute("data-toggle");
+          const t = state.opcua.tags.find(x => x.nodeId === id);
+          setOpcTagValue(id, !t.value, "MANUAL");
+        };
+      });
+      tbody.querySelectorAll("[data-edit]").forEach(inp => {
+        inp.onchange = () => setOpcTagValue(inp.getAttribute("data-edit"), inp.value, "MANUAL");
+      });
+    }
+
+    document.getElementById("opcua-save-ip").onclick = () => {
+      state.opcua.endpoint = document.getElementById("opcua-endpoint-input").value.trim();
+      addOpcLog("CONFIG", `Endpoint set to ${state.opcua.endpoint}`);
+      renderCanvas();
+      showToast("Endpoint updated");
+    };
+
+    document.getElementById("opcua-toggle-btn").onclick = () => {
+      state.opcua.running = !state.opcua.running;
+      document.getElementById("opcua-status-badge").textContent = state.opcua.running ? "RUNNING" : "STOPPED";
+      document.getElementById("opcua-status-badge").className = "badge " + (state.opcua.running ? "badge-green" : "badge-red");
+      document.getElementById("opcua-toggle-btn").textContent = state.opcua.running ? "Stop" : "Start";
+      document.getElementById("opcua-toggle-btn").className = "btn " + (state.opcua.running ? "btn-danger" : "btn-success");
+      addOpcLog("SERVER", state.opcua.running ? "Server started" : "Server stopped");
+      renderCanvas();
+    };
+
+    document.getElementById("btn-clear-opc-log").onclick = () => { state.opcua.logs = []; document.getElementById("opcua-logs").innerHTML = ""; };
+
+    // Add custom tag modal
+    document.getElementById("btn-add-tag").onclick = () => document.getElementById("tag-modal").classList.add("open");
+    document.getElementById("tag-modal-close").onclick = () => document.getElementById("tag-modal").classList.remove("open");
+    document.getElementById("tag-modal-save").onclick = () => {
+      const id = document.getElementById("new-tag-id").value.trim();
+      const type = document.getElementById("new-tag-type").value;
+      const raw = document.getElementById("new-tag-val").value;
+      if (!id) return;
+      const val = type === "boolean" ? raw === "true" : type === "number" ? Number(raw) : raw;
+      state.opcua.tags.push({ nodeId: id, type, value: val });
+      renderOpcUaTags();
+      document.getElementById("tag-modal").classList.remove("open");
+      showToast("Tag added");
+    };
+
+    // =========================================================================
+    // DASHBOARD RENDERING
+    // =========================================================================
+    function renderDashboard() {
+      const grid = document.getElementById("dashboard-grid");
+      const uiNodes = state.deployedNodes.filter(n => n.type.startsWith("ui_"));
+      document.getElementById("dash-count").textContent = `${uiNodes.length} Widget${uiNodes.length === 1 ? "" : "s"}`;
+      if (uiNodes.length === 0) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:#777;padding:24px;font-size:13px;">Add Dashboard nodes on the Flow canvas and click <strong>Deploy</strong>.</div>`;
+        return;
+      }
+      grid.innerHTML = "";
+      uiNodes.forEach(node => {
+        const card = document.createElement("div");
+        card.className = "dash-card";
+        const val = state.dashboardValues[node.id];
+        const label = node.props.label || node.props.name || node.type;
+
+        if (node.type === "ui_led") {
+          const isOn = val === true || val === "true" || Number(val) > 0;
+          const isOffRed = val === false || val === "false" || val === 0;
+          card.innerHTML = `<div class="dash-label">${label}</div><div class="led-bulb ${isOn ? "on" : (isOffRed ? "off-red" : "")}"></div>`;
+        } else if (node.type === "ui_text") {
+          card.innerHTML = `<div class="dash-label">${label}</div><div style="font-size:20px;font-weight:700;">${val ?? "--"}</div>`;
+        } else if (node.type === "ui_switch") {
+          const isOn = val === true || val === "true";
+          card.innerHTML = `<div class="dash-label">${label}</div><div class="switch-toggle ${isOn ? "on" : ""}"><div class="switch-knob"></div></div>`;
+          card.querySelector(".switch-toggle").onclick = () => {
+            const next = !isOn;
+            state.dashboardValues[node.id] = next;
+            renderDashboard();
+            sendFromNode(node.id, 0, { payload: next, topic: label });
+          };
+        } else if (node.type === "ui_button") {
+          card.innerHTML = `<div class="dash-label">${label}</div><button class="btn btn-deploy">${label}</button>`;
+          card.querySelector("button").onclick = () => {
+            sendFromNode(node.id, 0, { payload: parseAuto(node.props.payload), topic: label });
+          };
+        } else if (node.type === "ui_slider") {
+          const min = Number(node.props.min ?? 0), max = Number(node.props.max ?? 100);
+          const cur = val ?? min;
+          card.innerHTML = `<div class="dash-label">${label}: <strong>${cur}</strong></div><input type="range" min="${min}" max="${max}" value="${cur}" style="width:100%;" />`;
+          card.querySelector("input").oninput = (e) => {
+            const n = Number(e.target.value);
+            state.dashboardValues[node.id] = n;
+            card.querySelector("strong").textContent = n;
+            sendFromNode(node.id, 0, { payload: n, topic: label });
+          };
+        } else if (node.type === "ui_gauge") {
+          const min = Number(node.props.min ?? 0), max = Number(node.props.max ?? 100);
+          const num = Number(val ?? 0);
+          const pct = Math.max(0, Math.min(1, (num - min) / (max - min || 1)));
+          const dash = Math.round(pct * 126);
+          card.innerHTML = `
+            <div class="dash-label">${label}</div>
+            <svg viewBox="0 0 100 60" width="120" height="72">
+              <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#e5e7eb" stroke-width="10" stroke-linecap="round" />
+              <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="${pct > 0.8 ? "#ef4444" : "#22c55e"}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${dash} 126" />
+              <text x="50" y="48" text-anchor="middle" font-size="14" font-weight="700" fill="#111">${num}</text>
+            </svg>`;
+        }
+        grid.appendChild(card);
+      });
+    }
+
+    // =========================================================================
+    // DEBUG CONSOLE
+    // =========================================================================
+    function addDebugLog(source, topic, payload) {
+      const time = new Date().toLocaleTimeString();
+      state.debugMessages.unshift({ time, source, topic, payload });
+      if (state.activeTab !== "debug") {
+        state.unreadDebug++;
+        const b = document.getElementById("debug-badge");
+        b.textContent = state.unreadDebug;
+        b.classList.add("show");
+      }
+      renderDebug();
+    }
+
+    function renderDebug() {
+      const list = document.getElementById("debug-list");
+      if (state.debugMessages.length === 0) {
+        list.innerHTML = `<div style="text-align:center;color:#777;padding:24px;font-size:13px;">No debug messages yet.</div>`;
+        return;
+      }
+      list.innerHTML = state.debugMessages.map(m => `
+        <div class="debug-item">
+          <div class="debug-meta"><span><strong>${m.source}</strong> ${m.topic ? `(${m.topic})` : ""}</span><span>${m.time}</span></div>
+          <div class="debug-payload">${typeof m.payload === "object" ? JSON.stringify(m.payload, null, 2) : String(m.payload)}</div>
+        </div>
+      `).join("");
+    }
+    document.getElementById("btn-clear-debug").onclick = () => { state.debugMessages = []; renderDebug(); };
+
+    // =========================================================================
+    // NAVIGATION & STARTER EXAMPLES
+    // =========================================================================
+    document.querySelectorAll(".nav-btn").forEach(btn => {
+      btn.onclick = () => {
+        const tab = btn.getAttribute("data-tab");
+        state.activeTab = tab;
+        document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+        document.getElementById("view-" + tab).classList.add("active");
+        if (tab === "debug") {
+          state.unreadDebug = 0;
+          document.getElementById("debug-badge").classList.remove("show");
+        }
+      };
+    });
+
+    const exMenu = document.getElementById("examples-menu");
+    document.getElementById("btn-examples").onclick = (e) => { e.stopPropagation(); exMenu.classList.toggle("open"); };
+    document.body.addEventListener("click", () => exMenu.classList.remove("open"));
+
+    function loadExample(key) {
+      exMenu.classList.remove("open");
+      if (key === "clear") {
+        state.draftNodes = []; state.draftWires = [];
+      } else if (key === "manual") {
+        state.draftNodes = [
+          { id: "n1", type: "ui_switch", x: 30, y: 50, dirty: true, props: { name: "Manual Switch", label: "Manual Mode" } },
+          { id: "n2", type: "opcua_client", x: 210, y: 50, dirty: true, props: { name: "Write Manual", endpoint: state.opcua.endpoint, action: "write", nodeId: 'ns=3;s="ManualMode"' } },
+          { id: "n3", type: "opcua_client", x: 30, y: 140, dirty: true, props: { name: "Sub Manual", endpoint: state.opcua.endpoint, action: "subscribe", nodeId: 'ns=3;s="ManualMode"' } },
+          { id: "n4", type: "ui_led", x: 230, y: 120, dirty: true, props: { name: "Mode LED", label: "Manual Mode LED" } },
+          { id: "n5", type: "debug", x: 230, y: 185, dirty: true, props: { name: "Debug Mode", target: "payload" } },
+          { id: "n6", type: "opcua_server", x: 30, y: 230, dirty: true, props: { name: "Virtual Server" } }
+        ];
+        state.draftWires = [
+          { id: "w1", from: "n1", fromPort: 0, to: "n2" },
+          { id: "w2", from: "n3", fromPort: 0, to: "n4" },
+          { id: "w3", from: "n3", fromPort: 0, to: "n5" }
+        ];
+      } else if (key === "sensor") {
+        state.draftNodes = [
+          { id: "s1", type: "ui_slider", x: 30, y: 50, dirty: true, props: { name: "Speed Slider", label: "Motor Speed", min: 0, max: 100 } },
+          { id: "s2", type: "switch", x: 200, y: 50, dirty: true, props: { name: "Alarm > 75", field: "payload", op: ">", value: "75" } },
+          { id: "s3", type: "ui_gauge", x: 200, y: 140, dirty: true, props: { name: "Speed Gauge", label: "Motor RPM %", min: 0, max: 100 } },
+          { id: "s4", type: "ui_text", x: 370, y: 30, dirty: true, props: { name: "High Alert", label: "Alert Level" } },
+          { id: "s5", type: "debug", x: 370, y: 100, dirty: true, props: { name: "Normal Log", target: "payload" } }
+        ];
+        state.draftWires = [
+          { id: "sw1", from: "s1", fromPort: 0, to: "s2" },
+          { id: "sw2", from: "s1", fromPort: 0, to: "s3" },
+          { id: "sw3", from: "s2", fromPort: 0, to: "s4" },
+          { id: "sw4", from: "s2", fromPort: 1, to: "s5" }
+        ];
+      }
+      markDirty(true);
+      renderCanvas();
+      showToast("Example loaded — tap Deploy!");
+    }
+
+    exMenu.querySelectorAll(".dropdown-item").forEach(el => {
+      el.onclick = () => loadExample(el.getAttribute("data-example"));
+    });
+
+    // Init
+    renderPalette();
+    renderOpcUaTags();
+    loadExample("manual");
+    deployFlow();
+    applyTransform();
+  </script>
+</body>
+</html>
